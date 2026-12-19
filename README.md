@@ -31,7 +31,7 @@ MACD가 만든 매수 후보 신호를 XGBoost 분류기로 거르는 시스템�
 
 ## 결과
 
-아래 수치는 2026년 6월 실행 결과입니다. 주가 데이터는 실행할 때마다 새로 받으므로 다시 돌리면 값이 조금 달라질 수 있습니다.
+아래 수치는 2026년 6월 실행 결과이고, 실험별 표와 그림은 [결과보고서](docs/결과보고서.pdf)(23쪽)에 있습니다. 주가 데이터는 실행할 때마다 새로 받으므로 다시 돌리면 값이 조금 달라질 수 있습니다.
 
 **확정 전략** (1차 코어 6종목: 현대차·기아·SK·KB금융·셀트리온·삼성생명, 워크포워드 전 폴드)
 - IS-OOS 격차 약 3%, OOS 중앙 수익 약 10%/2년(낙관적 비용 가정), 수익 폴드 비율 약 70%
@@ -59,6 +59,7 @@ MACD가 만든 매수 후보 신호를 XGBoost 분류기로 거르는 시스템�
 | 뉴스 감성 | `config.py`, `step1_score.py`, `step2_merge.py`, `step3_ab.py`, `fuant_sentiment.py`, `fuant_news_pipeline.py`, `fuant_news_ab.py` / 후속 검증 `fuant_news_riskfilter.py`, `fuant_news_eventspike.py`, `fuant_news_perstock.py`, `fuant_news_macroregime.py` |
 | 도구 | `fuant_target_viz.py`(최근 신호의 진입가·손절가·목표가·손익비 표시) |
 | `results/` | 뉴스 감성 A/B의 폴드별 결과 |
+| `docs/` | 결과보고서(PDF) |
 
 ## 실행
 
