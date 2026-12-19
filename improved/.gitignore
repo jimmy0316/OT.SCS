@@ -1,0 +1,6 @@
+data/
+out/
+shoulder/
+!evidence/
+!evidence/**/*.csv
+.venv/
