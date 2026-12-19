@@ -238,9 +238,12 @@ def enrich(f, days):
     for s in CODES:
         x = pd.DataFrame(index=days)
         if flow_ready:
-            z = pd.concat(
-                [pd.read_csv(p) for p in sorted((CACHE / "krx").glob(s + "_*.csv"))]
-            )
+            # Header-only years describe zero trades, not zero investor flows.
+            parts = [pd.read_csv(p) for p in sorted((CACHE / "krx").glob(s + "_*.csv"))]
+            nonempty = [part for part in parts if not part.empty]
+            if not nonempty:
+                raise ValueError(f"{s}: no active KRX history")
+            z = pd.concat(nonempty, ignore_index=True)
             active = read(s).volume.reindex(days).fillna(0) > 0
             valid = z.dropna(subset=["foreign", "institution", "shares", "amount"])
             missing = active & ~days.isin(valid.loc[valid.shares > 0, "date"])

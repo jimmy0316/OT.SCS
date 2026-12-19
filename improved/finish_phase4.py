@@ -112,7 +112,7 @@ def history_present():
 def audit(all_services):
     import pandas as pd
     from phase4_data import CODES
-    from windows_collect import history, NAMES
+    from windows_collect import history, checkpoint, zero_trade
     from market_sources import SERVICES, intact, check
 
     status(
@@ -138,23 +138,25 @@ def audit(all_services):
             )
     jobs, _ = history("20261218")
     check(set(CODES) == {j[0] for j in jobs}, "Missing security")
-    for code, year, start, end, expected in jobs:
-        root = CACHE / "windows_raw" / f"{code}_{year}"
-        out = CACHE / "krx" / f"{code}_{year}"
-        files = [
-            b.with_suffix(e)
-            for b in [*(root / n for n in NAMES), out]
-            for e in (".csv", ".parquet")
-        ]
-        check(
-            intact(root / "complete", [2, code, start, end], files),
-            f"Damaged {code} {year}",
-        )
+    for code, year, start, end, expected, inactive in jobs:
+        root, out, key, files = checkpoint(code, year, start, end, expected, inactive)
+        check(intact(root / "complete", key, files), f"Damaged {code} {year}")
+        if all_services:
+            for d in inactive:
+                folder = CACHE / "official" / str(d)
+                rows = []
+                for name in ("stk_bydd_trd", "ksq_bydd_trd"):
+                    f = pd.read_parquet(folder / (name + ".parquet"))
+                    rows.extend(f[f.ISU_CD == code].to_dict("records"))
+                check(
+                    len(rows) == 1 and zero_trade(rows[0]),
+                    f"Check official zero volume {code} {d}",
+                )
         z = pd.read_parquet(files[-1])
         check(
             not z.date.duplicated().any()
             and not z.isna().any().any()
-            and set(expected) <= set(z.loc[z.shares > 0, "date"]),
+            and set(expected) == set(z.loc[z.shares > 0, "date"]),
             f"Coverage {code} {year}",
         )
     differences = 0

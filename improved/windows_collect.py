@@ -37,7 +37,27 @@ def validate(f):
     check(f["전체"].eq(0).all() and f.sum(axis=1).eq(0).all(), "investor imbalance")
 
 
-def normalize(frames, start, end, expected):
+def align(frames, inactive):
+    """Remove only explicit base-calendar zero-volume days, preserving raw files."""
+    if not inactive:
+        return frames
+    result = []
+    for i, f in enumerate(frames):
+        check(
+            isinstance(f.index, pd.DatetimeIndex) and f.index.is_unique, "invalid dates"
+        )
+        closed = f.index.strftime("%Y%m%d").astype(int).isin(inactive)
+        fields = ["거래량", "거래대금"] if i == 2 else list(f)
+        check(
+            f.loc[closed, fields].fillna(0).eq(0).all().all(),
+            "activity on inactive date",
+        )
+        result.append(f.loc[~closed])
+    return result
+
+
+def normalize(frames, start, end, expected, inactive=()):
+    frames = align(frames, inactive)
     v, a, q = frames
     validate(v)
     validate(a)
@@ -74,19 +94,58 @@ def normalize(frames, start, end, expected):
     return z.reset_index(drop=True)
 
 
-def job(code, year, start, end, expected, fetch):
+def checkpoint(code, year, start, end, expected, inactive):
     root = CACHE / "windows_raw" / f"{code}_{year}"
     out = CACHE / "krx" / f"{code}_{year}"
+    if inactive and not expected:
+        return (
+            root,
+            out,
+            [3, code, start, end, "no_trades", list(inactive)],
+            [out.with_suffix(e) for e in (".csv", ".parquet")],
+        )
     files = [
         base.with_suffix(ext)
         for base in [*(root / n for n in NAMES), out]
         for ext in (".csv", ".parquet")
     ]
+    return root, out, [2, code, start, end], files
+
+
+def job(code, year, start, end, expected, fetch, inactive=()):
+    check(not set(expected).intersection(inactive), "conflicting calendar")
+    root, out, key, files = checkpoint(code, year, start, end, expected, inactive)
     marker = root / "complete"
-    key = [2, code, start, end]
+    if inactive and not expected:
+        # A complete local calendar confirms no trades. Do not fabricate investor rows.
+        if intact(marker, key, files):
+            return "cached-no-trades"
+        empty = pd.DataFrame(
+            {
+                col: pd.Series(dtype="int64")
+                for col in (
+                    "foreign",
+                    "institution",
+                    "shares",
+                    "amount",
+                    "foreign_value",
+                    "institution_value",
+                    "date",
+                )
+            }
+        )
+        if out.with_suffix(".csv").exists():
+            prior = pd.read_csv(out.with_suffix(".csv"))
+            check(prior.shares.eq(0).all(), "conflicting saved volume")
+        pair(out, empty)
+        seal(marker, key, files)
+        return "no-trades"
+
     if intact(marker, key, files):
         cached = pd.read_parquet(files[-1])
-        if set(expected) <= set(cached.loc[cached.shares > 0, "date"]):
+        if set(expected) <= set(cached.loc[cached.shares > 0, "date"]) and not set(
+            inactive
+        ).intersection(cached.loc[cached.shares > 0, "date"]):
             return "cached"
     # Upgrade pilot data only after verifying all representations.
     legacy = False
@@ -94,7 +153,7 @@ def job(code, year, start, end, expected, fetch):
         try:
             check(marker.read_bytes() == end.encode(), "old range")
             frames = [pd.read_parquet(p) for p in files[1:6:2]]
-            z = normalize(frames, start, end, expected)
+            z = normalize(frames, start, end, expected, inactive)
             for f, path in zip(frames, files[:6:2]):
                 pd.testing.assert_frame_equal(
                     f,
@@ -111,7 +170,7 @@ def job(code, year, start, end, expected, fetch):
             pass
     if not legacy:
         frames = fetch(code, start, end)
-        z = normalize(frames, start, end, expected)
+        z = normalize(frames, start, end, expected, inactive)
     marker.unlink(missing_ok=True)
     for name, f in zip(NAMES, frames):
         pair(root / name, f, index=True)
@@ -175,9 +234,9 @@ def schedule(code, listing, days, active, end):
         stop = min(end, f"{year}1231")
         start = max(listing, f"{year}0101")
         if start <= stop and any(start <= d <= stop for d in days):
-            yield code, year, start, stop, [
-                int(d) for d in active if start <= d <= stop
-            ]
+            sessions = [int(d) for d in days if start <= d <= stop]
+            traded = [int(d) for d in active if start <= d <= stop]
+            yield code, year, start, stop, traded, sorted(set(sessions) - set(traded))
 
 
 def bars(code, end):
@@ -205,6 +264,12 @@ def history(end):
     jobs = []
     for code in CODES:
         f = bars(code, end)
+        check(
+            np.isfinite(f.volume).all()
+            and f.volume.ge(0).all()
+            and f.close.gt(0).all(),
+            "invalid base bars " + code,
+        )
         active = list(f.index[f.volume > 0])
         check(code in listed or active, "no listing evidence " + code)
         # Market transfers can reset LIST_DD. Earlier actual trades take precedence.
@@ -229,11 +294,19 @@ def history(end):
 def run(jobs, worker):
     failures = []
     path = CACHE / "windows_failures.csv"
+    if any(len(j) == 6 for j in jobs):
+        save(
+            pd.DataFrame(
+                [(j[0], d, "zero_volume") for j in jobs for d in j[5]],
+                columns=["code", "date", "status"],
+            ),
+            CACHE / "inactive_sessions.csv",
+        )
     consecutive = 0
     for i, args in enumerate(jobs, 1):
         for attempt in range(3):
             try:
-                status = job(*args, worker)
+                status = job(*args[:5], worker, *args[5:])
                 print(i, len(jobs), *args[:2], status, flush=True)
                 consecutive = 0
                 break
@@ -246,6 +319,7 @@ def run(jobs, worker):
                         "missing active dates",
                         "investor imbalance",
                         "dates differ",
+                        "activity on inactive date",
                         "empty KRX response",
                         "flow exceeds volume",
                         "outside request",
@@ -269,13 +343,24 @@ def run(jobs, worker):
     check(not failures, "see windows_failures.csv")
 
 
+def zero_trade(row):
+    vol = int(str(row["ACC_TRDVOL"]).replace(",", ""))
+    amount = int(str(row["ACC_TRDVAL"]).replace(",", ""))
+    check(
+        vol >= 0 and amount >= 0 and (vol > 0 or amount == 0), "invalid official volume"
+    )
+    return vol == 0
+
+
 def daily():
     # Keep daily snapshots apart from frozen research data.
     from collect import latest_day
 
     day = latest_day()
-    for name in SERVICES:
-        official(name, day)
+    snapshots = {name: official(name, day) for name in SERVICES}
+    quotes = pd.concat(
+        [snapshots[k] for k in ("stk_bydd_trd", "ksq_bydd_trd")]
+    ).set_index("ISU_CD", verify_integrity=True)
     reader = KisReader()
     with contextlib.closing(Worker(3)) as worker:
         for code in CODES:
@@ -284,7 +369,16 @@ def daily():
             files = [root.with_suffix(e) for e in (".csv", ".parquet")]
             if intact(marker, day, files):
                 continue
-            z = normalize(worker(code, day, day), day, day, [])
+            check(code in quotes.index, "Missing official quote " + code)
+            if zero_trade(quotes.loc[code]):
+                seal(
+                    marker,
+                    day,
+                    pair(root, pd.DataFrame([dict(date=day, status="zero_volume")])),
+                )
+                print(day, code, "no-trades", flush=True)
+                continue
+            z = normalize(worker(code, day, day), day, day, [int(day)])
             other = reader.daily(code, day)
             both = z.merge(other, on="date", suffixes=("_krx", "_kis"), validate="1:1")
             check(len(both) == 1, "KIS day unavailable")
