@@ -1,5 +1,7 @@
 # OT.SCS Improved ver
 
+[Phase 4 자동 실행 안내](PHASE4.md) · [예비 실행 결과](PHASE4_PREVIEW.md)
+
 기존 저장소의 38종목과 MACD 회복 신호를 출발점으로 체결기, 학습 절차, 비교 실험을 다시 구현했다. 원본의 2026년 6월 계좌를 복원할 수 있는 입력 스냅샷이 없어 새로 수집한 일봉으로 수행한 별도 실험이다. 실거래 주문을 보내지 않는다.
 
 **[결과와 판정](REPORT.md)** · [고정 익절 집계](evidence/fixed/summary.csv) · [MACD 청산 집계](evidence/shoulder/summary.csv) · [검증 코드](verify.py)

@@ -4,3 +4,4 @@ shoulder/
 !evidence/
 !evidence/**/*.csv
 .venv/
+phase4_runs/
