@@ -1,0 +1,62 @@
+name: OT.SCS Phase 4
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Select data coverage
+        required: true
+        type: choice
+        default: preview
+        options: [preview, dart-alfred, full]
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: improved
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - if: inputs.mode == 'full'
+        run: python -m pip install pykrx==1.2.10
+      - run: python -m unittest -v
+      - run: python collect.py
+      - if: inputs.mode == 'full'
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: python -c "from phase4_data import krx; krx()"
+      - if: inputs.mode != 'preview'
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: python -c "from phase4_data import dart; dart()"
+      - if: inputs.mode != 'preview'
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python -c "from phase4_data import alfred; alfred()"
+      - if: inputs.mode == 'full'
+        run: python phase4.py --full
+      - if: inputs.mode != 'full'
+        run: python phase4.py
+      - run: cat phase4_runs/*/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase4-aggregate
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            improved/phase4_runs/*/REPORT.md
+            improved/phase4_runs/*/manifest.json
+            improved/phase4_runs/*/*/blocks.json
+            improved/phase4_runs/*/*/summary.csv
+            improved/phase4_runs/*/*/contrasts.csv
+            improved/phase4_runs/*/*/selection.csv
+            improved/phase4_runs/*/*/folds.csv
