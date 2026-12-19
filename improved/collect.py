@@ -10,7 +10,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
-source = ast.parse((ROOT.parent / "src/fuant_v8_fixed.py").read_text())
+source = ast.parse((ROOT.parent / "src/fuant_v8_fixed.py").read_text(encoding="utf-8"))
 universe = next(
     ast.literal_eval(n.value)
     for n in source.body
