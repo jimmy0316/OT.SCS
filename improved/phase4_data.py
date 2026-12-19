@@ -40,6 +40,18 @@ def request(url, params):
     ) from None
 
 
+def valid_pair(path):
+    from market_sources import intact
+
+    return intact(path.with_suffix(".json"), END, [path, path.with_suffix(".parquet")])
+
+
+def publish(df, path):
+    from market_sources import pair, seal
+
+    seal(path.with_suffix(".json"), END, pair(path, df))
+
+
 def dart():
     key = os.environ["DART_API_KEY"]
     raw = request("https://opendart.fss.or.kr/api/corpCode.xml", dict(crtfc_key=key))
@@ -53,7 +65,7 @@ def dart():
     }
     for s in CODES:
         path = CACHE / "dart" / f"{s}.csv"
-        if path.exists():
+        if valid_pair(path):
             continue
         rows = []
         page = 1
@@ -87,13 +99,15 @@ def dart():
         df = pd.DataFrame(rows, columns=["date", "id", "name"])
         if df.id.duplicated().any():
             raise ValueError("Duplicate filing")
-        save(df, path)
+        if not df.date.between(20150101, END).all() or df.isna().any().any():
+            raise ValueError("DART invalid records")
+        publish(df, path)
 
 
 def alfred():
     for name in SERIES:
         path = CACHE / "macro" / f"{name}.csv"
-        if path.exists():
+        if valid_pair(path):
             continue
         params = dict(
             series_id=name,
@@ -112,7 +126,13 @@ def alfred():
         rows = response["observations"]
         if len(rows) != int(response["count"]) or not rows:
             raise ValueError("Incomplete ALFRED history")
-        save(pd.DataFrame(rows), path)
+        df = pd.DataFrame(rows)
+        if (
+            df.duplicated(["date", "realtime_start"]).any()
+            or (df.realtime_start > df.realtime_end).any()
+        ):
+            raise ValueError("Invalid ALFRED intervals")
+        publish(df, path)
 
 
 def krx():

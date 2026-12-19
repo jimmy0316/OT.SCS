@@ -19,11 +19,25 @@ universe = next(
 symbols = [s.split(".")[0] for s in universe.values()] + ["KOSPI", "KOSDAQ"]
 
 
+def latest_day():
+    import requests
+
+    r = requests.get(
+        "https://fchart.stock.naver.com/sise.nhn",
+        params=dict(symbol="KOSPI", timeframe="day", count=10, requestType=0),
+        timeout=20,
+    )
+    r.raise_for_status()
+    return max(
+        re.findall(r'<item data="([0-9]{8})[|]', r.content.decode("euc-kr", "ignore"))
+    )
+
+
 def get(code):
     path = DATA / f"{code}.csv"
     if path.exists():
         return
-    for count in [3000, 5000, 4000, 2500, 2000]:
+    for count in [5000, 4000, 3000, 2500, 2000]:
         url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={count}&requestType=0"
         result = subprocess.run(
             ["curl", "-fsSL", "--max-time", "18", url], check=False, capture_output=True

@@ -252,7 +252,7 @@ def main():
             indent=2,
         )
     )
-    report.write_text("\n".join(text) + "\n")
+    report.write_text("\n".join(text) + "\n", encoding="utf-8")
     print(report)
 
 
