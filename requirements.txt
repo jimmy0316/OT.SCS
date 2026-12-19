@@ -1,0 +1,14 @@
+numpy
+pandas
+matplotlib
+mplfinance
+requests
+feedparser
+yfinance
+xgboost
+scikit-learn
+scipy
+# 뉴스 감성 분석을 돌릴 때만 필요
+# torch
+# transformers
+# openpyxl
