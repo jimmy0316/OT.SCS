@@ -435,9 +435,16 @@ def main():
     if "official" in a.sources:
         selected = [d for d in days if d >= a.from_day] if a.from_day else days[-1:]
         check(selected, "no dates selected")
-        for day in selected:
+        for number, day in enumerate(selected, 1):
             for service in SERVICES:
                 print(day, service, len(official(service, day)), flush=True)
+            if a.from_day and (
+                number == 1 or number % 10 == 0 or number == len(selected)
+            ):
+                print(
+                    f"OfficialHistory progress {number}/{len(selected)} days checked through {day}",
+                    flush=True,
+                )
     if "dart" in a.sources:
         p4.dart()
     if "alfred" in a.sources:

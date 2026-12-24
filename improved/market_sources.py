@@ -1,6 +1,9 @@
 """Allowlisted HTTPS market data calls. Never print responses or request URLs."""
 
 import os
+from email.utils import parsedate_to_datetime
+from math import ceil
+from urllib.parse import urljoin, urlsplit
 import time
 from datetime import timezone, timedelta
 import hashlib
@@ -69,29 +72,100 @@ def account_call():
     atomic(count, lambda path: path.write_text(str(used + 1), encoding="utf8"))
 
 
+KRX_BASE = "https://data-dbg.krx.co.kr/svc/apis/"
+KRX_ENDPOINTS = {
+    KRX_BASE + group + "/" + name: name for name, group in SERVICES.items()
+}
+REDIRECT_DELAYS = (60, 300, 900, 3600)
+
+
+def redirect_kind(url, location):
+    """Classify only. Never log or send credentials to a Location URI."""
+    if not location:
+        return "missing"
+    try:
+        target = urlsplit(urljoin(url, location))
+        if target.scheme != "https":
+            return "non-https"
+        if target.netloc.lower() != urlsplit(url).netloc.lower():
+            return "different-origin"
+        return "same-origin"
+    except ValueError:
+        return "invalid"
+
+
+def retry_after(value, now):
+    value = (value or "").strip()
+    if value.isascii() and value.isdigit():
+        return int(value) if len(value) <= 8 else 86401
+    if value:
+        try:
+            when = parsedate_to_datetime(value)
+            return max(0, ceil((when - now).total_seconds()))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return 0
+
+
 def request(url, **kwargs):
-    for attempt in range(3):
-        if url.startswith("https://data-dbg.krx.co.kr/"):
+    method = "POST" if "json" in kwargs else "GET"
+    service = KRX_ENDPOINTS.get(url) if method == "GET" else None
+    redirects = failures = 0
+    day = kwargs.get("params", {}).get("basDd", "")
+    label = f"{service} {day}" if service else "API"
+    while True:
+        time.sleep(1 + failures * 4)
+        if service:
             account_call()
-        time.sleep(1 + attempt * 4)
         try:
             r = requests.request(
-                "POST" if "json" in kwargs else "GET",
-                url,
-                timeout=(10, 45),
-                allow_redirects=False,
-                **kwargs,
+                method, url, timeout=(10, 45), allow_redirects=False, **kwargs
             )
             if r.status_code == 200:
-                return r.json()
-            if r.status_code not in (429, 500, 502, 503, 504):
-                raise RuntimeError(f"HTTP {r.status_code}")
-            delay = r.headers.get("Retry-After", "0")
-            if delay.isdigit():
-                time.sleep(int(delay))
+                data = r.json()
+                if redirects:
+                    print(f"KRX resumed {label}", flush=True)
+                return data
         except requests.RequestException:
-            pass
-    raise RuntimeError("API unavailable after retries")
+            failures += 1
+            if failures >= 3:
+                raise RuntimeError(f"{label} unavailable after retries") from None
+            continue
+
+        if r.status_code == 307 and service:
+            kind = redirect_kind(url, r.headers.get("Location"))
+            if redirects == len(REDIRECT_DELAYS):
+                raise RuntimeError(
+                    f"KRX HTTP 307 {label} target={kind} retries exhausted"
+                )
+            now = dt.datetime.now(timezone(timedelta(hours=9)))
+            delay = max(
+                REDIRECT_DELAYS[redirects],
+                retry_after(r.headers.get("Retry-After"), now),
+            )
+            if delay > 86400:
+                raise RuntimeError(f"KRX HTTP 307 {label} Retry-After exceeds one day")
+            redirects += 1
+            resume = now + timedelta(seconds=delay)
+            print(
+                f"KRX HTTP 307 {label} target={kind} retry {redirects}/{len(REDIRECT_DELAYS)} at {resume:%Y-%m-%d %H:%M:%S} KST",
+                flush=True,
+            )
+            time.sleep(delay)
+            # Reissue the original GET. No redirect target or response data is trusted.
+            continue
+        if r.status_code not in (429, 500, 502, 503, 504):
+            raise RuntimeError(f"{label} HTTP {r.status_code}")
+        failures += 1
+        if failures >= 3:
+            raise RuntimeError(f"{label} HTTP {r.status_code} after retries")
+        delay = retry_after(r.headers.get("Retry-After"), dt.datetime.now(timezone.utc))
+        if delay > 86400:
+            raise RuntimeError(
+                f"{label} HTTP {r.status_code} Retry-After exceeds one day"
+            )
+        if delay:
+            time.sleep(delay)
 
 
 def official(service, day):
@@ -103,7 +177,7 @@ def official(service, day):
     if intact(marker, day, files):
         return pd.read_parquet(files[1])
     data = request(
-        f"https://data-dbg.krx.co.kr/svc/apis/{group}/{service}",
+        f"{KRX_BASE}{group}/{service}",
         params={"basDd": day},
         headers={"AUTH_KEY": os.environ["KRX_API_KEY"]},
     )

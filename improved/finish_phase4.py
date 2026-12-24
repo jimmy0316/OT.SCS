@@ -73,6 +73,12 @@ def run_mode(mode):
             env=env,
         ) as proc:
             for line in proc.stdout:
+                if line.startswith(
+                    ("KRX HTTP 307 ", "KRX resumed ", "OfficialHistory progress ")
+                ):
+                    log.flush()
+                    status(line.strip())
+                    continue
                 print(line, end="", flush=True)
                 print(line, end="", file=log, flush=True)
                 if LIMIT in line:
