@@ -14,3 +14,4 @@ fuant_nlp_out/
 *.zip
 fred.csv
 .env
+/improved/data/
