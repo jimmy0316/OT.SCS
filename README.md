@@ -1,10 +1,17 @@
 # OT.SCS Improved ver
 
+**[Phase 4 결과와 재검증](improved/evidence/phase4/README.md)** · [Windows 집계](improved/evidence/phase4/windows/summary.csv) · [실행 안내](improved/WINDOWS.md)
+
+2020~2025년 어깨 청산 21개 전략의 비용 후 누적 수익률 중앙값은 +45.24%였습니다. 같은 기간 KOSPI 가격지수(+91.76%)를 넘은 전략은 2개였습니다. 사후에 선정한 38종목에서 얻은 결과이며, 저변동성 순위 대비 머신러닝의 추가 효과는 확인되지 않았습니다.
+
+## 초기 검증 기록
+
 [검증 보고서](improved/REPORT.md) · [설치와 실행](improved/README.md) · [실험 결과](improved/evidence)
 
 38종목의 일봉으로 체결과 계좌 계산을 재구축하고 2020~2025년을 연도별로 검증했습니다. 청산 방식과 거래비용에 따라 결과가 크게 달라졌고, XGBoost의 추가 효과는 통계적으로 확인되지 않았습니다. 실거래 적용은 보류합니다.
 
-아래는 기존 버전의 기록입니다. 개선판의 코드와 결과는 `improved/`에서 관리합니다.
+> [!WARNING]
+> 아래는 구버전의 기록입니다. 라벨·청산 규칙 불일치와 체결·계좌 처리 오류가 있어 아래의 Sharpe 1.03, MDD −6.0%, p = 0.0012를 개선판의 성과로 인용할 수 없습니다.
 
 ---
 

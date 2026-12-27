@@ -1,5 +1,9 @@
 # Phase 4 Windows 실행 안내
 
+[전체 실행 결과와 한계](evidence/phase4/README.md) · [공개 집계 확인](evidence/phase4/verify_snapshot.py)
+
+현재 Daily는 최신 거래일 자료의 수집과 대조를 수행한다. 거래 주문을 전송하거나 모델 순위를 전향적으로 기록하지 않는다.
+
 Windows PowerShell 5.1, 사용자 홈 아래 OT.SCS의 기존 Python 3.12 가상환경을 기준으로 한다. improved 폴더에서 실행한다.
 
 ```powershell
