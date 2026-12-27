@@ -1,3 +1,8 @@
+> [!WARNING]
+> **이 브랜치는 2026년 6월 구버전의 연구 기록입니다.** 라벨과 실제 청산 규칙의 차이, 갭 하락 체결 처리 및 계좌 수익 반영 시점에 문제가 확인됐습니다. 아래와 기존 보고서의 Sharpe 1.03, MDD −6.0%, p = 0.0012를 현재 전략의 검증 성과로 인용하지 마세요.
+>
+> [개선판 코드](https://github.com/jimmy0316/OT.SCS/tree/improved-ver/improved) · [Phase 4 결과와 재검증](https://github.com/jimmy0316/OT.SCS/tree/improved-ver/improved/evidence/phase4)
+
 # OT.SCS — 과적합 통제 중심의 한국 주식 매매 신호 분류 시스템
 
 MACD가 만든 매수 후보 신호를 XGBoost 분류기로 거르는 시스템입니다. 목표는 수익률을 최대로 만드는 것이 아니라 **처음 보는 데이터에서도 유지되는 신호**를 만드는 것이고, 그래서 모든 설계 선택을 학습 구간과 검증 구간 성과의 차이(IS-OOS 격차)를 기준으로 채택하거나 거절했습니다.
