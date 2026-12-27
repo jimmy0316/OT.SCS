@@ -1,7 +1,9 @@
 """One local foreground run from an in-progress History through verified registration."""
 
+import argparse
 import ctypes
 import datetime as dt
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -17,6 +19,10 @@ LIMIT = "Local KRX daily budget reached. Resume tomorrow."
 STATUS = CACHE / "finish-status.txt"
 LOG = CACHE / "finish.log"
 PS = ["powershell.exe", "-NoProfile", "-NonInteractive"]
+
+
+class DailyFailure(RuntimeError):
+    """A short diagnostic from the sanitized Daily transcript."""
 
 
 def status(message):
@@ -62,6 +68,7 @@ def run_mode(mode):
     ]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
     quota = None
+    daily_error = daily_step = None
     with LOG.open("a", encoding="utf-8") as log:
         with subprocess.Popen(
             cmd,
@@ -73,8 +80,19 @@ def run_mode(mode):
             env=env,
         ) as proc:
             for line in proc.stdout:
+                if (
+                    mode == "Daily"
+                    and line.startswith("Daily ")
+                    and not line.startswith("Daily exit ")
+                ):
+                    daily_step = line.strip()[:120]
                 if line.startswith(
-                    ("KRX HTTP 307 ", "KRX resumed ", "OfficialHistory progress ")
+                    (
+                        "KRX HTTP 307 ",
+                        "KRX resumed ",
+                        "OfficialHistory progress ",
+                        "Daily ",
+                    )
                 ):
                     log.flush()
                     status(line.strip())
@@ -83,10 +101,17 @@ def run_mode(mode):
                 print(line, end="", file=log, flush=True)
                 if LIMIT in line:
                     quota = next_window(dt.datetime.now(KST))
+                if mode == "Daily" and line.strip() and not line[0].isspace():
+                    daily_error = line.strip()[:240]
             rc = proc.wait()
     if rc:
         if quota and mode in ("History", "OfficialHistory", "Daily"):
             return quota
+        if daily_error:
+            status("Daily failed: " + daily_error)
+        if mode == "Daily":
+            detail = "\n".join(s for s in (daily_step, daily_error) if s)
+            raise DailyFailure(f"Daily exit {rc}\n{detail}")
         raise RuntimeError(f"{mode} exit {rc}")
     status("Passed " + mode)
 
@@ -131,7 +156,7 @@ def audit(all_services):
 
     days = read("KOSPI").index.astype(str).tolist()
     dates = days if all_services else list({d[:4]: d for d in days}.values())
-    for day in dates:
+    for number, day in enumerate(dates, 1):
         for name in SERVICES if all_services else list(SERVICES)[:2]:
             base = CACHE / "official" / day / name
             check(
@@ -142,6 +167,8 @@ def audit(all_services):
                 ),
                 f"Missing or corrupt {day} {name}",
             )
+        if all_services and (number % 250 == 0 or number == len(dates)):
+            status(f"Local verification {number}/{len(dates)} days through {day}")
     jobs, _ = history("20261218")
     check(set(CODES) == {j[0] for j in jobs}, "Missing security")
     for code, year, start, end, expected, inactive in jobs:
@@ -203,15 +230,67 @@ def register():
     """)
 
 
-def pipeline():
+def verify_analysis():
+    """Accept the original full run after a Daily failure, without refitting."""
+    from market_sources import check, digest
+    from phase4_data import CODES, SERIES
+
+    status("Checking existing full analysis and input hashes")
+    folder = REPORT.parent
+    check(REPORT.is_file() and REPORT.stat().st_size, "Missing full report")
+    for mode in ("fixed", "shoulder"):
+        blocks = json.loads((folder / mode / "blocks.json").read_text(encoding="utf8"))
+        check(
+            blocks.get("M8") and (folder / mode / "summary.csv").stat().st_size,
+            "Incomplete full analysis: " + mode,
+        )
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf8"))
+    # Only read known local paths, never paths supplied by the manifest.
+    hashes = {Path(name): value for name, value in manifest.items()}
+    for name in (
+        "phase4.py",
+        "phase4_data.py",
+        "features.py",
+        "engine.py",
+        "experiment.py",
+        "diagnostics.py",
+    ):
+        check(
+            hashes.get(Path(name)) == digest(ROOT / name),
+            "Analysis code changed: " + name,
+        )
+    inputs = [CACHE.parent / f"{code}.csv" for code in [*CODES, "KOSPI", "KOSDAQ"]]
+    inputs.extend(CACHE / "dart" / f"{code}.csv" for code in CODES)
+    inputs.extend(CACHE / "macro" / f"{series}.csv" for series in SERIES)
+    flows = set((CACHE / "krx").glob("*.csv"))
+    check(
+        flows
+        and flows
+        == {p for p in hashes if p.parent == CACHE / "krx" and p.suffix == ".csv"},
+        "Flow files changed since analysis",
+    )
+    inputs.extend(flows)
+    sector = CACHE / "sector.csv"
+    if sector in hashes or sector.exists():
+        inputs.append(sector)
+    for path in inputs:
+        check(hashes.get(path) == digest(path), "Analysis input changed: " + path.name)
+
+
+def pipeline(resume_daily=False):
     wait_history()
     execute("Test")
-    if not history_present():
-        execute("History")
-    audit(False)
-    execute("OfficialHistory")
-    differences = audit(True)
-    execute("Analysis")
+    if resume_daily:
+        verify_analysis()
+        differences = audit(True)
+        status("Reusing verified history and full analysis")
+    else:
+        if not history_present():
+            execute("History")
+        audit(False)
+        execute("OfficialHistory")
+        differences = audit(True)
+        execute("Analysis")
     if not REPORT.exists() or not REPORT.stat().st_size:
         raise RuntimeError("No full analysis report")
     execute("Daily")
@@ -233,6 +312,13 @@ def alert(message, ok):
 def main():
     import msvcrt
 
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--resume-daily",
+        action="store_true",
+        help="Verify and reuse the completed full analysis, then run Daily and register",
+    )
+    args = parser.parse_args()
     os.chdir(ROOT)
     CACHE.mkdir(exist_ok=True, parents=True)
     with (CACHE / "finish.lock").open("a+b") as lock:
@@ -243,13 +329,19 @@ def main():
             raise SystemExit("Another finish_phase4 instance is running")
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
         try:
-            differences = pipeline()
+            differences = pipeline(args.resume_daily)
         except (Exception, KeyboardInterrupt) as e:
             with LOG.open("a", encoding="utf8") as fh:
                 traceback.print_exc(file=fh)
-            status(f"Stopped: {type(e).__name__}. See {LOG}")
+            reason = (
+                str(e).replace("\n", " | ")
+                if isinstance(e, DailyFailure)
+                else type(e).__name__
+            )
+            status(f"Stopped: {reason}. See {LOG}")
             ok = False
-            msg = f"자동 진행 중단. 기록을 확인하세요.\n{LOG}\nDaily 오류는 %LOCALAPPDATA%\\OT.SCS\\daily.log 확인"
+            detail = str(e) if isinstance(e, DailyFailure) else type(e).__name__
+            msg = f"자동 진행 중단\n{detail}\n{LOG}\nDaily 오류는 %LOCALAPPDATA%\\OT.SCS\\daily.log 확인"
         else:
             ok = True
             status(f"Step 6 verified. KIS mismatches: {differences}. Report: {REPORT}")

@@ -25,3 +25,24 @@ powershell.exe -NoProfile -File .\phase4_windows.ps1 OfficialHistory
 powershell.exe -NoProfile -File .\phase4_windows.ps1 Daily
 powershell.exe -NoProfile -File .\phase4_windows.ps1 Schedule
 ```
+
+## 전체 분석 후 Daily에서 중단된 경우
+
+`finish.log`에 `Passed Analysis` 다음 `Starting Daily`가 찍혔거나 `Daily exit 1`로 끝났다면 기존 PowerShell 작업이 중단된 것을 확인한 뒤 아래 명령을 한 번 실행한다. 기존 작업이 다음 날 재개 시각을 표시하며 대기 중이면 그대로 둔다.
+
+```powershell
+Set-Location "$env:USERPROFILE\OT.SCS\repository\improved" -ErrorAction Stop
+& "$env:USERPROFILE\OT.SCS\.venv\Scripts\python.exe" -X utf8 .\finish_phase4.py --resume-daily
+```
+
+- 기존 전체 분석 보고서와 두 분석 방식의 결과, 분석 코드와 입력 파일의 해시, 과거 데이터의 체크포인트를 확인한다. `Local verification`은 저장한 자료를 읽는 과정이다. 과거 자료 수집과 모델 학습은 건너뛴다. 검사에 실패하면 등록을 중단한다.
+- 최신 거래일은 KOSPI 시세에서 확인한다. 두 번 모두 실패하면 한국투자증권의 현대차 일별 투자자 조회 결과에서 최근 날짜를 가져온다. 주말이나 미래 날짜, 7일을 초과한 과거 날짜는 거부한다. 해당 날짜의 KRX 공식 7종과 38종목 수집 검증은 그대로 수행한다.
+- 화면과 `%LOCALAPPDATA%\OT.SCS\daily.log`에 진행 단계와 오류를 남긴다. 직전 실행 기록은 `daily.previous.log`에 보관한다. 데이터가 온전한 종목은 건너뛴다. 자동 진행 중 자체 KRX 한도에 도달하면 다음 날 한국 시각 00:05까지 대기한다.
+- `Daily completed` 이후 `Step 6 verified`가 표시되어야 매일 20:30 예약까지 확인된 것이다. 작업은 현재 Windows 계정에 로그인했을 때 실행된다. 기존 예약 설정이 예상과 다르면 덮어쓰지 않는다.
+
+오류가 나면 다음 명령으로 두 로그의 끝부분을 확인한다. 인증 파일과 전체 로그는 공유하지 않는다.
+
+```powershell
+Get-Content "$env:USERPROFILE\OT.SCS\repository\improved\data\phase4\finish.log" -Encoding UTF8 -Tail 12
+Get-Content "$env:LOCALAPPDATA\OT.SCS\daily.log" -Encoding UTF8 -Tail 16
+```

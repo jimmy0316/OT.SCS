@@ -28,9 +28,13 @@ def latest_day():
         timeout=20,
     )
     r.raise_for_status()
-    return max(
-        re.findall(r'<item data="([0-9]{8})[|]', r.content.decode("euc-kr", "ignore"))
+    # The date and separator are ASCII even on an EUC-KR response.
+    days = re.findall(
+        rb"""<item\b[^>]*\bdata\s*=\s*["']([0-9]{8})\|""", r.content, re.I
     )
+    if not days:
+        raise ValueError("No KOSPI dates in chart response")
+    return max(days).decode("ascii")
 
 
 def get(code):

@@ -48,7 +48,7 @@ try {
     if ($Mode -eq 'OfficialHistory') {$options=@('windows_collect.py','--sources','official','--from-day','20150102')}
     if ($Mode -eq 'Pilot') {$options=@('windows_collect.py','--pilot','--sources','flow','official','kis')}
     if ($Mode -eq 'Kis') {$options=@('windows_collect.py','--sources','kis')}
-    if ($Mode -eq 'Daily') {$options=@('windows_collect.py','--daily','--sources','flow','official','kis')}
+    if ($Mode -eq 'Daily') {$options=@('daily_runner.py')}
     foreach ($k in $keys) {
         if ($Mode -eq 'OfficialHistory' -and $k -ne 'KRX_API_KEY') {continue}
         if ($Mode -eq 'Kis' -and $k -notlike 'KIS_*') {continue}
@@ -56,11 +56,9 @@ try {
         $c=New-Object System.Management.Automation.PSCredential('local',$values[$k])
         [Environment]::SetEnvironmentVariable($k,$c.GetNetworkCredential().Password,'Process')
     }
-    if ($Mode -eq 'Daily') {
-        & $Python -X utf8 -u @options *> (Join-Path $dir 'daily.log')
-    } else {
-        & $Python -X utf8 -u @options
-    }
+    # Python handles daily logging. PS 5.1 with Stop can terminate on
+    # the first line of redirected native stderr, losing the real error.
+    & $Python -X utf8 -u @options
     $rc=$LASTEXITCODE
 } finally {
     foreach ($k in $keys) {[Environment]::SetEnvironmentVariable($k,$null,'Process')}

@@ -8,6 +8,7 @@ import os
 import time
 import pandas as pd
 import numpy as np
+import requests
 import phase4_data as p4
 from collect import DATA, get
 from phase4_data import CODES, CACHE, save
@@ -352,24 +353,80 @@ def zero_trade(row):
     return vol == 0
 
 
-def daily():
-    # Keep daily snapshots apart from frozen research data.
+def daily_day(reader):
     from collect import latest_day
 
-    day = latest_day()
-    snapshots = {name: official(name, day) for name in SERVICES}
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
+
+    def validated(day):
+        date = dt.datetime.strptime(day, "%Y%m%d").date()
+        check(
+            len(day) == 8 and date.weekday() < 5 and 0 <= (today - date).days <= 7,
+            "Invalid or stale daily trading date",
+        )
+        return day
+
+    print("Daily calendar: KOSPI", flush=True)
+    for attempt in range(2):
+        try:
+            return validated(latest_day())
+        except (requests.RequestException, ValueError) as exc:
+            print(
+                f"KOSPI calendar attempt {attempt+1}: {type(exc).__name__}", flush=True
+            )
+            if attempt == 0:
+                time.sleep(3)
+    # Require a real dated quote, never substitute the wall-clock date.
+    print("Daily calendar fallback: KIS 005380", flush=True)
+    quotes = reader.daily("005380", today.strftime("%Y%m%d"))
+    return validated(str(int(quotes.date.max())))
+
+
+def daily_flow(worker, code, day):
+    for attempt in range(3):
+        try:
+            frames = worker(code, day, day)
+            return normalize(frames, day, day, [int(day)])
+        except (
+            TimeoutError,
+            mp.TimeoutError,
+            requests.RequestException,
+            ValueError,
+        ) as exc:
+            if attempt == 2 or (
+                isinstance(exc, ValueError) and str(exc) != "empty KRX response"
+            ):
+                raise
+            worker.close()
+            print(
+                f"Daily PyKRX {code} retry {attempt+1}/2: {type(exc).__name__}",
+                flush=True,
+            )
+            time.sleep(10 * 2**attempt)
+
+
+def daily():
+    # Keep daily snapshots apart from frozen research data.
+    check(len(set(CODES)) == len(CODES) == 38, "unexpected universe")
+    reader = KisReader()
+    day = daily_day(reader)
+    snapshots = {}
+    for name in SERVICES:
+        print(f"Daily {day} official {name}", flush=True)
+        snapshots[name] = official(name, day)
     quotes = pd.concat(
         [snapshots[k] for k in ("stk_bydd_trd", "ksq_bydd_trd")]
     ).set_index("ISU_CD", verify_integrity=True)
-    reader = KisReader()
+    missing = sorted(set(CODES) - set(quotes.index))
+    check(not missing, "Missing official quote " + ",".join(missing))
     with contextlib.closing(Worker(3)) as worker:
-        for code in CODES:
+        for i, code in enumerate(CODES, 1):
             root = CACHE / "daily" / day / code
             marker = root.with_suffix(".json")
             files = [root.with_suffix(e) for e in (".csv", ".parquet")]
             if intact(marker, day, files):
+                print(day, code, "cached", flush=True)
                 continue
-            check(code in quotes.index, "Missing official quote " + code)
             if zero_trade(quotes.loc[code]):
                 seal(
                     marker,
@@ -378,7 +435,9 @@ def daily():
                 )
                 print(day, code, "no-trades", flush=True)
                 continue
-            z = normalize(worker(code, day, day), day, day, [int(day)])
+            print(f"Daily {day} {i}/{len(CODES)} {code} PyKRX", flush=True)
+            z = daily_flow(worker, code, day)
+            print(f"Daily {day} {i}/{len(CODES)} {code} KIS", flush=True)
             other = reader.daily(code, day)
             both = z.merge(other, on="date", suffixes=("_krx", "_kis"), validate="1:1")
             check(len(both) == 1, "KIS day unavailable")
@@ -386,6 +445,7 @@ def daily():
                 both[k + "_delta"] = both[k + "_kis"] - both[k + "_krx"]
             seal(marker, day, pair(root, both))
             print(day, code, "saved", flush=True)
+    print(f"Daily completed {day}: {len(CODES)}/{len(CODES)}", flush=True)
 
 
 def main():
